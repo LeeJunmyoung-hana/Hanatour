@@ -59,6 +59,8 @@ def _common(source, name, url, code):
         "meeting_dt": None,
         "min_dep": None,
         "itinerary": [],
+        "images": [],
+        "spot_images": [],
         "fetched_note": None,
     }
 
@@ -83,7 +85,10 @@ def _meals_in(lines):
     meals = {}
     for line in lines:
         for slot in ("조식", "중식", "석식"):
-            mm = re.search(slot + r"\s*[:：]?\s*(.+)", line)
+            # 같은 줄에 '조식: - 중식: 현지식' 처럼 이어 붙은 경우 다음 표기 앞에서 끊는다
+            mm = re.search(
+                slot + r"\s*[:：]?\s*(.+?)(?=\s*(?:조식|중식|석식)\s*[:：]|$)", line
+            )
             if mm and slot not in meals:
                 v = mm.group(1).strip(" -·:/")
                 if v and len(v) <= 40:
