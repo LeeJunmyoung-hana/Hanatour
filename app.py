@@ -8,8 +8,8 @@
 /api/paste  : 붙여넣은 일정 글 정리 (여행사 무관, 링크 아님)
 /api/guide  : 고객 안내용 여행 준비사항(날씨·시차·준비물) 문구
 /api/load   : 첫 화면용 예시 목록
-/api/export/xlsx : 정리된 일정 → A4 1장 인쇄용 엑셀 파일
-/api/export/docx : 정리된 일정 → A4 1장 인쇄용 워드 파일
+/api/export/xlsx : 정리된 일정 → A4 2장 인쇄용 엑셀 (1p 일정표 + 2p 취소료 약관)
+/api/export/docx : 정리된 일정 → A4 2장 인쇄용 워드 (1p 일정표 + 2p 취소료 약관)
 """
 import os
 import re

@@ -1,7 +1,8 @@
-"""패키지 일정표 → A4 1장 인쇄용 엑셀(.xlsx) · 워드(.docx) 생성 모듈.
+"""패키지 일정표 → A4 인쇄용 엑셀(.xlsx) · 워드(.docx) 생성 모듈.
 
-프론트엔드가 정리한 상품 데이터(dict)를 그대로 받아, 인쇄하면 A4 한 장에
-들어가는 파일 바이트를 만든다. 여행사 브로슈어 톤의 절제된 레이아웃을 쓴다.
+프론트엔드가 정리한 상품 데이터(dict)를 그대로 받아, 인쇄하면
+**1페이지 = 일정표, 2페이지 = 취소료 약관** 두 장으로 나오는 파일 바이트를 만든다.
+여행사 브로슈어 톤의 절제된 레이아웃을 쓴다.
 
 - 상단: 브랜드 컬러 바 + 포인트 라인, 여행사 배지, 상품명, 부제
 - 요약: 출발·기간 / 1인 요금 / 항공 / 미팅 / 포함 사항 / 참고 — 2열 카드형 표
@@ -13,10 +14,14 @@
   짧은 타임아웃으로 내려받아, 캡션 밴드('▲ 관광지명')를 구워 넣은 플레이트로 만들어
   '상세 일정' 칸(C열) 안, 일정 텍스트 아래·숙박 행 위에 1~2장 나란히 넣는다.
   사진이 없거나 내려받기에 실패한 날은 사진 행 없이 텍스트·숙박 행만 나간다.
+- 2페이지(취소료 약관): 제목·기준 한 줄·취소료 구간표(취소 시기 | 취소 수수료)
+  2열 + 유의사항 2~3줄만. 하나투어 상품은 게이트웨이 취소료 규정(getPkgRefnMtr)을
+  그대로 쓰고, 그 밖에는 국외여행표준약관 기본 구간표를 쓴다(cancel_policy.py).
 
-- 엑셀: pageSetUpPr.fitToPage + fitToWidth/fitToHeight = 1 로 1페이지 맞춤
+- 엑셀: 일정표 마지막 행 아래 수동 페이지 나누기 + 인쇄 배율을 직접 계산
+  (자동 맞춤은 페이지 나누기를 무시해 일정표 중간에서 잘리므로 쓰지 않는다)
 - 워드: A4 용지(210×297mm), 여백 10~11mm, 일정 길이에 따라 글자 크기를 줄여
-  한 장에 담는다(13일까지 1장).
+  일정표를 한 장에 담고(13일까지 1장), 페이지 나누기 뒤 2페이지에 취소료 약관
 """
 from __future__ import annotations
 
@@ -741,9 +746,181 @@ def _tier(base, k):
     return round(base - k * 0.4, 2)
 
 
+# A4 세로·위아래 여백 0.4in 기준 인쇄 가능 높이(pt). 프린터 여백 차이를 감안해
+# 조금 남기고 잡는다(넘치면 일정표 끝이 2페이지로 밀려 3장이 된다).
+XL_PAGE1_PT = 768.0
+XL_PAGE1_SCALE_MAX = 90
+
+
+def _xlsx_cancel_page(ws, r, data, T, brand, accent):
+    """2페이지 — 취소료 약관만. 마지막으로 쓴 행 번호를 돌려준다.
+
+    1페이지 일정표와 같은 폰트(맑은 고딕)·컬러 톤(브랜드 컬러 + 슬레이트)을 쓰고,
+    제목 → 기준 한 줄 → 취소료 구간표(2열) → 유의사항 2~3줄만 놓는다.
+    """
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.pagebreak import Break
+
+    pol = (data or {}).get("cancel_policy") or {}
+    rows = pol.get("rows") or []
+    notes = [n for n in (pol.get("notes") or []) if n]
+    if not rows:
+        return r - 1
+
+    nc = 4
+    frame = _xl_side("thin", T["frame"])
+    line = _xl_side("thin", T["line"])
+    hair = _xl_side("hair", T["hair"])
+
+    def fill(h):
+        return PatternFill("solid", fgColor=h)
+
+    fill_brand, fill_accent = fill(brand), fill(accent)
+    fill_soft = fill(T["soft"])
+
+    def cell(row, c1, c2, value=None, font=None, align=None, bg=None):
+        if c2 > c1:
+            ws.merge_cells(start_row=row, start_column=c1, end_row=row, end_column=c2)
+        for cc in range(c1, c2 + 1):
+            c = ws.cell(row=row, column=cc)
+            if bg is not None:
+                c.fill = bg
+            if font is not None:
+                c.font = font
+            if align is not None:
+                c.alignment = align
+        if value not in (None, ""):
+            ws.cell(row=row, column=c1).value = value
+
+    left_mid = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
+
+    # 일정표 마지막 행에서 2페이지로 넘긴다
+    ws.row_breaks.append(Break(id=r - 1))
+
+    # ① 머리 — 1페이지와 같은 브랜드 바 + 얇은 포인트 라인
+    ws.row_dimensions[r].height = 8
+    r += 1
+    cell(r, 1, nc, bg=fill_brand)
+    ws.row_dimensions[r].height = 3
+    r += 1
+    cell(r, 1, nc, bg=fill_accent)
+    ws.row_dimensions[r].height = 1.5
+    r += 1
+
+    # ② 제목 + 기준
+    cell(r, 1, 2, "취소료 약관 안내", Font(name=FONT, size=15, bold=True, color=brand),
+         Alignment(horizontal="left", vertical="bottom", indent=1))
+    cell(r, 3, nc, pol.get("basis") or "", Font(name=FONT, size=8.5, color=T["ink3"]),
+         Alignment(horizontal="right", vertical="bottom", indent=1))
+    ws.row_dimensions[r].height = 27
+    r += 1
+
+    head_bits = []
+    if _s(data.get("title_main")):
+        head_bits.append(_s(data.get("title_main")))
+    dep = _s((data.get("price") or {}).get("dep_date"))
+    if dep:
+        head_bits.append("출발 " + dep)
+    if _s(data.get("code")):
+        head_bits.append("상품코드 " + _s(data.get("code")))
+    else:
+        t = _s(data.get("title"))
+        if t and not _s(data.get("title_main")):
+            head_bits.insert(0, t[:40])
+    if head_bits:
+        cell(r, 1, nc, " · ".join(head_bits)[:110],
+             Font(name=FONT, size=8, color=T["ink3"]),
+             Alignment(horizontal="left", vertical="center", indent=1))
+        ws.row_dimensions[r].height = 14
+        r += 1
+
+    # ③ 안내문
+    ws.row_dimensions[r].height = 8
+    r += 1
+    cell(r, 1, nc, "여행을 취소하시는 경우 출발일을 기준으로 아래와 같이 취소료가 부과됩니다.",
+         Font(name=FONT, size=9, color=T["ink2"]), left_mid)
+    ws.row_dimensions[r].height = 16
+    r += 1
+    ws.row_dimensions[r].height = 5
+    r += 1
+
+    # ④ 취소료 구간표 (기간 | 취소 수수료) — 좌측 항목·우측 금액의 2열 표
+    head_font = Font(name=FONT, size=8.6, bold=True, color="FFFFFF")
+    right_v = Alignment(horizontal="right", vertical="center", wrap_text=True, indent=1)
+    ws.row_dimensions[r].height = 21
+    cell(r, 1, 2, "취소 시기", head_font, left_mid, bg=fill_brand)
+    cell(r, 3, nc, "취소 수수료", head_font, right_v, bg=fill_brand)
+    for cc in range(1, nc + 1):
+        ws.cell(row=r, column=cc).border = _xl_border(
+            left=frame if cc == 1 else (line if cc == 3 else None),
+            right=frame if cc == nc else None,
+            top=frame, bottom=frame)
+    r += 1
+
+    n = len(rows)
+    when_font = Font(name=FONT, size=9.5, bold=True, color=T["ink"])
+    fee_font = Font(name=FONT, size=10, color=T["ink2"])
+    for i, row in enumerate(rows):
+        lastrow = i == n - 1
+        bg = fill_soft if i % 2 == 0 else None
+        ws.row_dimensions[r].height = 25
+        cell(r, 1, 2, row.get("when") or "", when_font, left_mid, bg=bg)
+        cell(r, 3, nc, row.get("fee") or "", fee_font, right_v, bg=bg)
+        for cc in range(1, nc + 1):
+            ws.cell(row=r, column=cc).border = _xl_border(
+                left=frame if cc == 1 else (line if cc == 3 else None),
+                right=frame if cc == nc else None,
+                top=hair, bottom=frame if lastrow else hair)
+        r += 1
+
+    # ⑤ 유의사항 — 1페이지 라벨과 같은 연한 틴트 박스
+    fill_tint = fill(T["tint"])
+    box_line_t = _xl_side("thin", T["line"])
+    ws.row_dimensions[r].height = 12
+    r += 1
+    for cc in range(1, nc + 1):
+        c = ws.cell(row=r, column=cc)
+        c.fill = fill_tint
+        c.border = _xl_border(top=box_line_t, left=frame if cc == 1 else None,
+                              right=frame if cc == nc else None)
+    ws.row_dimensions[r].height = 4
+    r += 1
+    cell(r, 1, nc, "유의사항", Font(name=FONT, size=8.6, bold=True, color=brand),
+         Alignment(horizontal="left", vertical="center", indent=1), bg=fill_tint)
+    for cc in range(1, nc + 1):
+        ws.cell(row=r, column=cc).border = _xl_border(
+            left=frame if cc == 1 else None, right=frame if cc == nc else None)
+    ws.row_dimensions[r].height = 15
+    for note in notes:
+        r += 1
+        cell(r, 1, nc, "· " + note, Font(name=FONT, size=7.9, color=T["ink2"]),
+             Alignment(horizontal="left", vertical="top", wrap_text=True, indent=1),
+             bg=fill_tint)
+        for cc in range(1, nc + 1):
+            ws.cell(row=r, column=cc).border = _xl_border(
+                left=frame if cc == 1 else None, right=frame if cc == nc else None)
+        ws.row_dimensions[r].height = max(12.0, _h_pt("· " + note, 20.0, 7.9, 1.35, 3.0))
+    r += 1
+    for cc in range(1, nc + 1):
+        c = ws.cell(row=r, column=cc)
+        c.fill = fill_tint
+        c.border = _xl_border(bottom=box_line_t, left=frame if cc == 1 else None,
+                              right=frame if cc == nc else None)
+    ws.row_dimensions[r].height = 6
+
+    # ⑥ 하단 포인트 라인 (1페이지 톤과 마무리)
+    r += 1
+    ws.row_dimensions[r].height = 6
+    r += 1
+    cell(r, 1, nc, bg=fill_accent)
+    ws.row_dimensions[r].height = 2
+
+    return r
+
+
 def build_xlsx(data, brand_color="#5E2BB8", brand_name="패키지 일정표", accent_color=None,
                photo_scale=1.0, photo_per_day=None):
-    """A4 1페이지 맞춤 인쇄용 .xlsx 바이트."""
+    """A4 2페이지 인쇄용 .xlsx 바이트 — 1페이지 일정표, 2페이지 취소료 약관."""
     from openpyxl import Workbook
     from openpyxl.drawing.image import Image as XLImage
     from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
@@ -754,6 +931,11 @@ def build_xlsx(data, brand_color="#5E2BB8", brand_name="패키지 일정표", ac
     from openpyxl.worksheet.properties import PageSetupProperties
 
     data = data or {}
+    try:  # 2페이지용 취소료 약관 (하나투어는 상품 실제 규정, 그 밖에는 표준약관)
+        import cancel_policy
+        data = cancel_policy.ensure(data)
+    except Exception:
+        pass
     T = _theme(brand_color, accent_color)
     brand, accent = T["brand"], T["accent"]
 
@@ -1059,12 +1241,25 @@ def build_xlsx(data, brand_color="#5E2BB8", brand_name="패키지 일정표", ac
     ws.row_dimensions[r].height = _note_h
     last = r
 
+    # ⑦ 2페이지 — 취소료 약관만 (일정표 마지막 행 아래에서 페이지 나누기)
+    page1_rows = last
+    last = _xlsx_cancel_page(ws, last + 1, data, T, brand, accent)
+
+    # 인쇄: 1페이지 = 일정표 전체, 2페이지 = 취소료 약관.
+    # fitToPage(자동 맞춤)를 끄고 배율을 직접 잡아야 수동 페이지 나누기가 지켜진다
+    # (자동 맞춤은 페이지 나누기를 무시하고 일정표 중간에서 잘라 버린다).
+    page1_pt = 0.0
+    for i in range(1, page1_rows + 1):
+        page1_pt += ws.row_dimensions[i].height or 15.0
+    scale = XL_PAGE1_SCALE_MAX
+    if page1_pt > 0:
+        scale = int(min(XL_PAGE1_SCALE_MAX, max(45, (XL_PAGE1_PT / page1_pt) * 100)))
+
     ws.print_area = "A1:D%d" % last
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
-    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=False)
+    ws.page_setup.scale = scale
     ws.page_margins = PageMargins(left=0.35, right=0.35, top=0.4, bottom=0.4,
                                   header=0.2, footer=0.2)
     ws.print_options.horizontalCentered = True
@@ -1431,15 +1626,20 @@ def _tier_index(n_days):
 
 def build_docx(data, brand_color="#5E2BB8", brand_name="패키지 일정표", accent_color=None,
                photo_scale=1.0, photo_per_day=None):
-    """A4 한 장에 맞춘 인쇄용 .docx 바이트."""
+    """A4 2페이지 인쇄용 .docx 바이트 — 1페이지 일정표, 2페이지 취소료 약관."""
     from docx import Document
     from docx.enum.table import WD_ALIGN_VERTICAL, WD_ROW_HEIGHT_RULE
-    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Mm, Pt
 
     data = data or {}
+    try:  # 2페이지용 취소료 약관 (하나투어는 상품 실제 규정, 그 밖에는 표준약관)
+        import cancel_policy
+        data = cancel_policy.ensure(data)
+    except Exception:
+        pass
     T = _theme(brand_color, accent_color)
     brand, accent = T["brand"], T["accent"]
 
@@ -1731,6 +1931,125 @@ def build_docx(data, brand_color="#5E2BB8", brand_name="패키지 일정표", ac
     fp.paragraph_format.space_after = Pt(0)
     fp.paragraph_format.line_spacing = 1.0
     _run(fp, _note(data), 7, False, "8A8F9C")
+
+    # ⑤ 2페이지 — 취소료 약관만 (1페이지와 같은 톤으로)
+    pol = data.get("cancel_policy") or {}
+    prows = pol.get("rows") or []
+    pnotes = [n for n in (pol.get("notes") or []) if n]
+    if prows:
+        # 페이지 나누기 — 문단 높이를 1pt 로 줄여 1페이지에 빈 줄이 생기지 않게
+        brk = doc.add_paragraph()
+        bpf = brk.paragraph_format
+        bpf.space_before = Pt(0)
+        bpf.space_after = Pt(0)
+        bpf.line_spacing = Pt(1)
+        brk.add_run().add_break(WD_BREAK.PAGE)
+
+        # 머리 밴드 (1페이지 헤더의 축소판)
+        band2 = doc.add_table(rows=2, cols=1)
+        _fit_widths(band2, [usable])
+        _set_borders(band2, {})
+        _cell_margins(band2, top=130, bottom=110, left=170, right=170)
+        t2c = band2.rows[0].cells[0]
+        t2c.text = ""
+        _shade(t2c, brand)
+        hp = t2c.paragraphs[0]
+        hp.paragraph_format.space_after = Pt(2.0)
+        hp.paragraph_format.line_spacing = 1.05
+        hp.paragraph_format.tab_stops.add_tab_stop(Mm(usable - 12), WD_TAB_ALIGNMENT.RIGHT)
+        _run(hp, "취소료 약관 안내", 16, True, "FFFFFF")
+        if pol.get("basis"):
+            _run(hp, "\t" + pol["basis"], 8.5, False, T["on_band"])
+
+        bits = []
+        if _s(data.get("title_main")):
+            bits.append(_s(data.get("title_main")))
+        dep = _s((data.get("price") or {}).get("dep_date"))
+        if dep:
+            bits.append("출발 " + dep)
+        if _s(data.get("code")):
+            bits.append("상품코드 " + _s(data.get("code")))
+        if bits:
+            np2 = t2c.add_paragraph()
+            np2.paragraph_format.space_before = Pt(0)
+            np2.paragraph_format.space_after = Pt(0)
+            np2.paragraph_format.line_spacing = 1.15
+            _run(np2, " · ".join(bits)[:110], 8.2, False, T["on_band"])
+
+        bar2 = band2.rows[1].cells[0]
+        bar2.text = ""
+        _shade(bar2, accent)
+        bp2 = bar2.paragraphs[0]
+        bp2.paragraph_format.space_before = Pt(0)
+        bp2.paragraph_format.space_after = Pt(0)
+        bp2.paragraph_format.line_spacing = Pt(1.4)
+        _run(bp2, "", 1, False, accent)
+        band2.rows[1].height = Mm(1.6)
+        band2.rows[1].height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+
+        _gap(doc, 7.0)
+
+        lead = doc.add_paragraph()
+        lead.paragraph_format.space_before = Pt(0)
+        lead.paragraph_format.space_after = Pt(0)
+        lead.paragraph_format.line_spacing = 1.2
+        _run(lead, "여행을 취소하시는 경우 출발일을 기준으로 아래와 같이 취소료가 부과됩니다.",
+             9.2, False, T["ink2"])
+
+        _gap(doc, 3.5)
+
+        tp = doc.add_table(rows=0, cols=2)
+        _fit_widths(tp, [62, 126])
+        _set_borders(tp, {
+            "top": (6, T["frame"], "single"), "bottom": (6, T["frame"], "single"),
+            "left": (6, T["frame"], "single"), "right": (6, T["frame"], "single"),
+            "insideH": (4, T["line"], "single"), "insideV": (4, T["line"], "single"),
+        })
+        _cell_margins(tp, top=90, bottom=90, left=90, right=90)
+
+        hdr2 = tp.add_row()
+        hdr2.height = Mm(8.0)
+        hdr2.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
+        for i, head in enumerate(("취소 시기", "취소 수수료")):
+            c = hdr2.cells[i]
+            c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            _cell_text(c, head, 8.8, True, "FFFFFF", shade=brand, center=True, line=1.0)
+
+        for i, row in enumerate(prows):
+            cells = tp.add_row().cells
+            rows_ = tp.rows[-1]
+            rows_.height = Mm(11.0)
+            rows_.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
+            shade = T["soft"] if i % 2 == 0 else None
+            for j, (val, bold, color) in enumerate(((row.get("when") or "", True, T["ink"]),
+                                                    (row.get("fee") or "", False, T["ink2"]))):
+                cells[j].vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                _cell_text(cells[j], val, 10.2, bold, color, shade=shade, center=True, line=1.05)
+
+        _gap(doc, 6.0)
+
+        nb = doc.add_table(rows=1, cols=1)
+        _fit_widths(nb, [usable])
+        _set_borders(nb, {
+            "top": (4, T["line"], "single"), "bottom": (4, T["line"], "single"),
+            "left": (4, T["line"], "single"), "right": (4, T["line"], "single"),
+        })
+        _cell_margins(nb, top=120, bottom=120, left=150, right=150)
+        nbox = nb.rows[0].cells[0]
+        nbox.text = ""
+        _shade(nbox, T["tint"])
+        nph = nbox.paragraphs[0]
+        nph.paragraph_format.space_before = Pt(0)
+        nph.paragraph_format.space_after = Pt(2.0)
+        nph.paragraph_format.line_spacing = 1.0
+        _run(nph, "유의사항", 8.8, True, brand)
+
+        for note in pnotes:
+            npn = nbox.add_paragraph()
+            npn.paragraph_format.space_before = Pt(0)
+            npn.paragraph_format.space_after = Pt(1.2)
+            npn.paragraph_format.line_spacing = 1.3
+            _run(npn, "· " + note, 7.9, False, T["ink2"])
 
     buf = io.BytesIO()
     doc.save(buf)
