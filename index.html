@@ -1697,9 +1697,27 @@ var PkgPoster = (function(){
     }).catch(function(){});
   }
 
+  /* 예약 직후 안내용 도우미 (이 스크립트 안에서만 쓴다) */
+  function bkTxt(s){
+    return String(s == null ? "" : s).replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function bkTitle(d){
+    var raw = bkTxt(d.title_main || d.title || "패키지 상품");
+    var cut = raw;
+    var h = raw.indexOf("#");
+    if(h > 0 && raw.substring(0, h).trim().length >= 6) cut = raw.substring(0, h).trim();
+    if(!cut || /^\d+\s*일차$/.test(cut)) cut = "패키지 여행";
+    return cut;
+  }
+  function bkAgency(d){
+    var n = bkTxt(d && d.source_name);
+    if(!n || n === "붙여넣기" || (d && d.source === "text")) return "하나투어";
+    return n;
+  }
+
   // 불포함 항목 한 줄 정리: "라벨 : 상세 (설명)" → "라벨 — 상세"
   function excLine(s){
-    s = String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+    s = bkTxt(s);
     var parts = s.split(/\s*:\s*/);
     if(parts.length >= 2){
       var detail = parts.slice(1).join(":").split(" (")[0].trim();
@@ -1715,19 +1733,19 @@ var PkgPoster = (function(){
     var p = d.price || {};
     var L = [];
 
-    L.push("[" + agencyName(d) + "] 예약 접수 안내");
+    L.push("[" + bkAgency(d) + "] 예약 접수 안내");
     L.push("※ ( ) 안은 예약 내용으로 바꿔 주세요.");
     L.push("");
 
     // 1) 예약 정보
     L.push("■ 예약 정보");
-    L.push("· 상품명: " + cleanTitle(d));
+    L.push("· 상품명: " + bkTitle(d));
     var when = [];
     if(p.dep_date) when.push(p.dep_date);
     if(d.duration_text) when.push(d.duration_text);
     if(when.length) L.push("· 출발일: " + when.join(" · "));
-    var cities = (d.cities || []).filter(function(c){ return norm(c); });
-    if(cities.length) L.push("· 여정: " + cities.join(" → "));
+    var cities = (d.cities || []).filter(function(c){ return bkTxt(c); });
+    if(cities.length) L.push("· 여정: " + cities.map(bkTxt).join(" → "));
     L.push("· 인원: (성인 ○명, 아동 ○명)");
     L.push("· 출발 여부: (출발 확정 / 모객 중)");
     if(d.min_dep) L.push("· 최소출발 인원: " + d.min_dep + "명");
@@ -1749,7 +1767,7 @@ var PkgPoster = (function(){
     L.push("■ 꼭 확인해 주세요");
     var exc = [], guide = "";
     (d.excluded || []).forEach(function(x){
-      var s = norm(x);
+      var s = bkTxt(x);
       if(!s) return;
       if(/유류할증|유류할증료|환율|유가/.test(s)) return;  // 아래 유류할증료 줄에서 따로 안내
       if(!guide && /가이드|기사|매니저|팁/.test(s)) guide = s;
