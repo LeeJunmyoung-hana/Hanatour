@@ -7,6 +7,7 @@
 /api/parse  : 하나투어 상품 URL 조회 후 파싱 (타사·기타 도메인은 400)
 /api/paste  : 붙여넣은 일정 글 정리 (여행사 무관, 링크 아님)
 /api/guide  : 고객 안내용 여행 준비사항(날씨·시차·준비물) 문구
+/api/terms  : 취소 약관 구분(국외여행 표준약관 / 상품 특별약관) — 예약 직후 안내 문구용
 /api/load   : 첫 화면용 예시 목록
 /api/export/xlsx : 정리된 일정 → A4 2장 인쇄용 엑셀 (1p 일정표 + 2p 취소료 약관)
 /api/export/docx : 정리된 일정 → A4 2장 인쇄용 워드 (1p 일정표 + 2p 취소료 약관)
@@ -24,6 +25,7 @@ import export_office
 import guide
 import parsers_hanatour
 import parsers_text
+import cancel_policy
 
 app = Flask(__name__)
 
@@ -273,6 +275,24 @@ def guide_text():
         )
     result["elapsed"] = round(time.time() - started, 2)
     return jsonify(ok=True, **result)
+
+
+@app.post("/api/terms")
+def terms():
+    """취소 약관 구분 — 예약 직후 안내 문구의 '취소 시 적용 약관' 줄에 쓴다."""
+    body = request.get_json(silent=True) or {}
+    ctx = {"source": body.get("source") or "", "code": body.get("code") or ""}
+    try:
+        pol = cancel_policy.build(ctx)
+    except Exception:
+        traceback.print_exc()
+        return _error("취소 약관 정보를 확인하지 못했어요.", "잠시 후 다시 시도해 주세요.")
+    return jsonify(
+        ok=True,
+        basis=pol.get("basis") or "",
+        fallback=bool(pol.get("fallback")),
+        rows=len(pol.get("rows") or []),
+    )
 
 
 def _attachment(blob, filename, mime, ascii_name):

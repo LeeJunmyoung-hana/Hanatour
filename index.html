@@ -126,6 +126,8 @@
   .copy.done{background:linear-gradient(135deg,#6ee7b7,#34d399);color:#053b2c}
   .copy.teal{color:#042f2c;background:linear-gradient(135deg,#99f6e4,#2dd4bf);box-shadow:0 6px 16px rgba(13,148,136,.28)}
   .copy.teal.done{background:linear-gradient(135deg,#6ee7b7,#34d399);color:#053b2c}
+  .copy.booking{color:#1e1b4b;background:linear-gradient(135deg,#c7d2fe,#818cf8);box-shadow:0 6px 16px rgba(79,70,229,.28)}
+  .copy.booking.done{background:linear-gradient(135deg,#6ee7b7,#34d399);color:#053b2c}
   .ghost{border:1.5px solid var(--line);background:transparent;color:var(--ink2);border-radius:13px;padding:0 13px;
     font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap}
   .src{display:flex;align-items:center;justify-content:center;border:1.5px solid var(--line);border-radius:13px;
@@ -903,7 +905,8 @@ var PkgPoster = (function(){
   });
 
   var state = { samples: [], supported: {}, maxHistory: 20, data: null, mode: "url", busy: false, guideOriginal: "", guidePayload: null,
-                imgBusy: false, imgData: null, imgBlob: null, imgFile: null, imgName: "" };
+                imgBusy: false, imgData: null, imgBlob: null, imgFile: null, imgName: "",
+                termsBasis: "", termsFallback: true };
   var HKEY = "pkgitin.hist.";
 
   function $(id){ return document.getElementById(id); }
@@ -1106,6 +1109,9 @@ var PkgPoster = (function(){
 
     var btn = $("copyBtn");
     if(btn){ btn.onclick = function(){ copyKakao(d, btn); }; }
+    var bk = $("bookingBtn");
+    if(bk){ bk.onclick = function(){ copyBooking(d, bk); }; }
+    loadTerms(d);
     bindImageActions(d);
     bindOfficeActions();
     loadGuide(guidePayloadFromProduct(d));
@@ -1546,6 +1552,12 @@ var PkgPoster = (function(){
     if(d.url) h += '<a class="src" href="' + esc(d.url) + '" target="_blank" rel="noopener">원문</a>';
     h += '</div>';
 
+    // 예약 직후 안내 (계약금·여권 사본·유의사항)
+    h += '<div class="copybar">';
+    h += '<button class="copy booking" id="bookingBtn">📩 예약 직후 안내 복사</button>';
+    h += '</div>';
+    h += '<p class="iphint">예약 접수 직후 고객에게 보내는 안내 문구 — ( ) 안만 예약 내용으로 바꿔 보내세요.</p>';
+
     // 일정표 이미지
     h += '<div class="copybar">';
     h += '<button class="copy img" id="imgBtn">🖼️ 일정표 이미지 만들기</button>';
@@ -1665,6 +1677,105 @@ var PkgPoster = (function(){
 
   function copyKakao(d, btn){
     copyText(kakaoText(d), btn, "✅ 복사 완료! 카톡에 붙여넣으세요", "📋 일정표 카톡 복사");
+  }
+
+  /* ---------- 예약 직후 안내 텍스트 ---------- */
+  // 취소 약관 구분(국외여행 표준약관 / 특별약관)을 백그라운드로 미리 받아 둔다.
+  function loadTerms(d){
+    state.termsBasis = "";
+    state.termsFallback = true;
+    if(!d) return;
+    fetch("api/terms", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({source: d.source || "", code: d.code || ""})
+    }).then(function(r){ return r.json(); }).then(function(res){
+      if(res && res.ok && res.basis){
+        state.termsBasis = res.basis;
+        state.termsFallback = !!res.fallback;
+      }
+    }).catch(function(){});
+  }
+
+  // 불포함 항목 한 줄 정리: "라벨 : 상세 (설명)" → "라벨 — 상세"
+  function excLine(s){
+    s = String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+    var parts = s.split(/\s*:\s*/);
+    if(parts.length >= 2){
+      var detail = parts.slice(1).join(":").split(" (")[0].trim();
+      s = parts[0].trim() + " — " + (detail || parts.slice(1).join(":").trim());
+    } else {
+      s = s.split(" (")[0].trim();
+    }
+    return s.length > 64 ? s.slice(0, 62) + "…" : s;
+  }
+
+  function bookingText(d){
+    d = d || {};
+    var p = d.price || {};
+    var L = [];
+
+    L.push("[" + agencyName(d) + "] 예약 접수 안내");
+    L.push("※ ( ) 안은 예약 내용으로 바꿔 주세요.");
+    L.push("");
+
+    // 1) 예약 정보
+    L.push("■ 예약 정보");
+    L.push("· 상품명: " + cleanTitle(d));
+    var when = [];
+    if(p.dep_date) when.push(p.dep_date);
+    if(d.duration_text) when.push(d.duration_text);
+    if(when.length) L.push("· 출발일: " + when.join(" · "));
+    var cities = (d.cities || []).filter(function(c){ return norm(c); });
+    if(cities.length) L.push("· 여정: " + cities.join(" → "));
+    L.push("· 인원: (성인 ○명, 아동 ○명)");
+    L.push("· 출발 여부: (출발 확정 / 모객 중)");
+    if(d.min_dep) L.push("· 최소출발 인원: " + d.min_dep + "명");
+    L.push("· 예약 문의: (대리점명) (담당자명) (연락처)");
+    L.push("");
+
+    // 2) 지금 확인·전달해 주실 사항
+    L.push("■ 지금 확인·전달해 주실 사항");
+    L.push("1) 계약금 입금");
+    L.push("· 금액: 1인당 (계약금 ○원) / 합계 (○원)");
+    L.push("· 기한: (○월 ○일)까지");
+    L.push("· 기한 안에 입금되지 않으면 예약이 자동 취소될 수 있습니다.");
+    L.push("2) 여권 사본 전송");
+    L.push("· 예약자 전원의 여권 사본(인적사항 면)을 카톡이나 문자로 보내주세요.");
+    L.push("· 여권 유효기간이 귀국일 기준 6개월 이상 남았는지 꼭 확인해 주세요.");
+    L.push("");
+
+    // 3) 꼭 확인해 주세요
+    L.push("■ 꼭 확인해 주세요");
+    var exc = [], guide = "";
+    (d.excluded || []).forEach(function(x){
+      var s = norm(x);
+      if(!s) return;
+      if(/유류할증|유류할증료|환율|유가/.test(s)) return;  // 아래 유류할증료 줄에서 따로 안내
+      if(!guide && /가이드|기사|매니저|팁/.test(s)) guide = s;
+      exc.push(s);
+    });
+    if(exc.length){
+      L.push("· 상품가에 포함되지 않는 항목: " + exc.slice(0, 4).map(excLine).join(" / "));
+    } else {
+      L.push("· 불포함 사항: 상품별 불포함 항목이 있습니다. (출발 전 확인)");
+    }
+    if(!guide) L.push("· 가이드·기사 경비: 1인 (○불) 현지 지불 — 상품별로 확인해 주세요.");
+    L.push("· 유류할증료 인상·환율 변동에 따라 최종 상품가가 달라질 수 있습니다.");
+    if(state.termsBasis){
+      L.push("· 취소 시 " + state.termsBasis + " 기준의 취소료가 적용됩니다." +
+        (state.termsFallback ? " (상품별 특별약관에 따라 다를 수 있어요)" : ""));
+    } else {
+      L.push("· 취소 시 국외여행 표준약관(또는 상품 특별약관) 기준의 취소료가 적용됩니다.");
+    }
+
+    if(d.url) L.push("", "🔗 " + d.url);
+    L.push("", "※ 예약 시점 기준 안내이며, 출발일·상품 사정에 따라 달라질 수 있습니다.");
+    return L.join("\n");
+  }
+
+  function copyBooking(d, btn){
+    copyText(bookingText(d), btn, "✅ 복사 완료! 카톡에 붙여넣으세요", "📩 예약 직후 안내 복사");
   }
 
   function copyText(text, btn, doneLabel, idleLabel){
