@@ -5,28 +5,10 @@
 <title>mobile preview (temporary)</title>
 <style>
   html,body{margin:0;padding:0;background:#ffffff}
-  iframe{border:0;display:block;width:390px;height:844px;margin:0}
+  iframe{border:0;display:block;width:390px;height:6800px;margin:0}
 </style>
 </head>
 <body>
-<iframe id="f" src="/" title="하나투어 일정표 모바일 미리보기"></iframe>
-<script>
-  /* 미리보기용: iframe 높이를 내용 높이에 맞춰 늘려 스크롤 없이 한 번에 캡처한다. */
-  function sizeIt(){
-    var f = document.getElementById("f");
-    try{
-      var h = f.contentDocument.documentElement.scrollHeight;
-      if(h && Math.abs(h - parseInt(f.style.height || 0, 10)) > 2){
-        f.style.height = h + "px";
-      }
-    }catch(e){}
-  }
-  var f = document.getElementById("f");
-  f.addEventListener("load", function(){
-    sizeIt();
-    var n = 0;
-    var t = setInterval(function(){ sizeIt(); if(++n > 40) clearInterval(t); }, 300);
-  });
-</script>
+<iframe src="/" title="하나투어 일정표 모바일 미리보기"></iframe>
 </body>
 </html>
